@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TermVue - Terminal</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css?v={{ cache_version }}">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body {
+            width: 100%; height: 100%;
+            overflow: hidden;
+            background: #0d1117;
+            font-family: "JetBrains Mono", "Fira Code", "Consolas", monospace;
+        }
+        .header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: #161b22;
+            border-bottom: 1px solid #30363d;
+            padding: 8px 16px;
+            height: 44px;
+        }
+        .header-left {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+        .logo {
+            font-size: 14px;
+            font-weight: bold;
+            color: #58a6ff;
+        }
+        .tab-bar {
+            display: flex;
+            gap: 4px;
+        }
+        .tab {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 12px;
+            background: #21262d;
+            border: 1px solid #30363d;
+            border-radius: 6px;
+            color: #8b949e;
+            font-size: 12px;
+            cursor: pointer;
+            max-width: 150px;
+        }
+        .tab:hover { background: #30363d; color: #c9d1d9; }
+        .tab.active {
+            background: #0d1117;
+            color: #58a6ff;
+            border-color: #58a6ff;
+        }
+        .tab-close {
+            width: 16px; height: 16px;
+            display: flex; align-items: center; justify-content: center;
+            border-radius: 4px; font-size: 14px;
+        }
+        .tab-close:hover { background: #f85149; color: white; }
+        .new-tab-btn {
+            display: flex; align-items: center; justify-content: center;
+            width: 28px; height: 28px;
+            background: transparent;
+            border: 1px dashed #30363d;
+            border-radius: 6px;
+            color: #8b949e; cursor: pointer; font-size: 16px;
+        }
+        .new-tab-btn:hover { background: #21262d; color: #58a6ff; border-color: #58a6ff; }
+        .header-right {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .status {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 12px;
+            color: #8b949e;
+        }
+        .status-dot {
+            width: 8px; height: 8px;
+            border-radius: 50%;
+            background: #f85149;
+        }
+        .status-dot.connected { background: #3fb950; }
+        .status-dot.connecting { background: #d29922; animation: pulse 1s infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+        .logout-btn, .cache-btn {
+            background: #21262d;
+            border: 1px solid #30363d;
+            border-radius: 6px;
+            color: #8b949e;
+            padding: 6px 12px;
+            font-size: 12px;
+            cursor: pointer;
+            text-decoration: none;
+        }
+        .logout-btn:hover, .cache-btn:hover { background: #30363d; color: #c9d1d9; }
+        #terminal-container {
+            width: 100%;
+            height: calc(100vh - 44px);
+            padding: 8px;
+        }
+        .terminal-wrapper {
+            width: 100%;
+            height: 100%;
+            display: none;
+        }
+        .terminal-wrapper.active {
+            display: block;
+        }
+        .xterm { padding: 8px; height: 100%; }
+        .xterm-viewport::-webkit-scrollbar { width: 10px; }
+        .xterm-viewport::-webkit-scrollbar-track { background: #0d1117; }
+        .xterm-viewport::-webkit-scrollbar-thumb { background: #30363d; border-radius: 5px; }
+        .auth-overlay {
+            position: fixed; top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: rgba(13, 17, 23, 0.95);
+            display: flex; align-items: center; justify-content: center;
+            z-index: 1000;
+        }
+        .auth-overlay.hidden { display: none; }
+        .auth-message { text-align: center; color: #c9d1d9; }
+        .auth-message h2 { color: #58a6ff; margin-bottom: 16px; }
+        .reconnect-btn {
+            background: #238636;
+            border: none;
+            border-radius: 6px;
+            color: white;
+            padding: 10px 20px;
+            font-size: 14px;
+            cursor: pointer;
+            margin-top: 16px;
+        }
+        .reconnect-btn:hover { background: #2ea043; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div class="header-left">
+            <span class="logo">⬡ TermVue</span>
+            <div class="tab-bar" id="tabBar">
+                <button class="new-tab-btn" onclick="createNewTab()" title="New Tab">+</button>
+            </div>
+        </div>
+        <div class="header-right">
+            <div class="status">
+                <span class="status-dot connected" id="statusDot"></span>
+                <span id="statusText">1 tab</span>
+            </div>
+            <button class="cache-btn" onclick="clearCache()">🔄 Cache</button>
+            <a class="logout-btn" href="/logout">Logout</a>
+        </div>
+    </div>
+    
+    <div id="terminal-container"></div>
+    
+    <div class="auth-overlay hidden" id="authOverlay">
+        <div class="auth-message">
+            <h2>Connection Lost</h2>
+            <p id="authMessage">Please refresh the page to reconnect.</p>
+            <button class="reconnect-btn" onclick="location.reload()">Reconnect</button>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js?v={{ cache_version }}"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js?v={{ cache_version }}"></script>
+    <script src="https://cdn.jsdelivr.net/npm/socket.io-client@4.7.2/dist/socket.io.min.js?v={{ cache_version }}"></script>
+    <script>
+        // Terminal theme
+        const termTheme = {
+            background: '#0d1117',
+            foreground: '#c9d1d9',
+            cursor: '#58a6ff',
+            cursorAccent: '#0d1117',
+            selectionBackground: '#3b5070',
+            black: '#484f58',
+            red: '#ff7b72',
+            green: '#3fb950',
+            yellow: '#d29922',
+            blue: '#58a6ff',
+            magenta: '#bc8cff',
+            cyan: '#39c5cf',
+            white: '#b1bac4',
+            brightBlack: '#6e7681',
+            brightRed: '#ffa198',
+            brightGreen: '#56d364',
+            brightYellow: '#e3b341',
+            brightBlue: '#79c0ff',
+            brightMagenta: '#d2a8ff',
+            brightCyan: '#56d4dd',
+            brightWhite: '#f0f6fc'
+        };
+
+        // Tab Manager - Each tab has its OWN socket connection
+        const TabManager = {
+            tabs: new Map(), // tabId -> { socket, term, fitAddon, wrapper, sessionId }
+            activeTabId: null,
+            tabCounter: 0,
+
+            // Create a new tab with its own socket connection
+            createTab() {
+                this.tabCounter++;
+                const tabId = 'tab-' + this.tabCounter;
+                
+                // Create wrapper element first
+                const wrapper = document.createElement('div');
+                wrapper.className = 'terminal-wrapper';
+                wrapper.id = `terminal-${tabId}`;
+                document.getElementById('terminal-container').appendChild(wrapper);
+
+                // Create terminal
+                const term = new Terminal({
+                    theme: termTheme,
+                    fontFamily: '"JetBrains Mono", "Fira Code", "Consolas", monospace',
+                    fontSize: 14,
+                    lineHeight: 1.2,
+                    cursorBlink: true,
+                    cursorStyle: 'block',
+                    allowTransparency: true,
+                    scrollback: 10000
+                });
+
+                const fitAddon = new FitAddon.FitAddon();
+                term.loadAddon(fitAddon);
+                term.open(wrapper);
+                fitAddon.fit();
+
+                // Create DEDICATED socket for this tab
+                const socket = io({
+                    transports: ['websocket', 'polling'],
+                    reconnection: true,
+                    reconnectionAttempts: 5,
+                    reconnectionDelay: 1000
+                });
+
+                const tabData = {
+                    socket,
+                    term,
+                    fitAddon,
+                    wrapper,
+                    sessionId: null,
+                    label: `Terminal ${this.tabCounter}`
+                };
+
+                // Setup socket events for this tab
+                this.setupSocketEvents(tabData, tabId);
+
+                // Terminal input -> send to THIS tab's socket
+                term.onData((data) => {
+                    if (tabData.sessionId) {
+                        socket.emit('terminal_input', { data });
+                    }
+                });
+
+                // Terminal resize -> send to THIS tab's socket
+                term.onResize(({ cols, rows }) => {
+                    if (tabData.sessionId) {
+                        socket.emit('resize', { cols, rows });
+                    }
+                });
+
+                // Store tab
+                this.tabs.set(tabId, tabData);
+
+                // Add tab UI element
+                this.addTabElement(tabId, tabData.label);
+
+                // Activate this tab
+                this.activateTab(tabId);
+
+                // Update status
+                this.updateStatus();
+
+                return tabId;
+            },
+
+            setupSocketEvents(tabData, tabId) {
+                const { socket, term } = tabData;
+
+                socket.on('connect', () => {
+                    console.log(`[${tabId}] Socket connected`);
+                    // Request session for this tab
+                    socket.emit('start_session');
+                });
+
+                socket.on('connected', (data) => {
+                    console.log(`[${tabId}] Server acknowledged:`, data.session_id);
+                });
+
+                socket.on('session_started', (data) => {
+                    console.log(`[${tabId}] Session started:`, data.session_id);
+                    tabData.sessionId = data.session_id;
+                    
+                    // Initial resize
+                    setTimeout(() => {
+                        tabData.fitAddon.fit();
+                        socket.emit('resize', {
+                            cols: term.cols,
+                            rows: term.rows
+                        });
+                    }, 100);
+                });
+
+                // CRITICAL: Output is routed by session_id from server
+                socket.on('terminal_output', (data) => {
+                    // Write to this tab's terminal
+                    term.write(data.data);
+                });
+
+                socket.on('session_closed', (data) => {
+                    console.log(`[${tabId}] Session closed:`, data.message);
+                    term.write(`\r\n\x1b[33m${data.message}\x1b[0m\r\n`);
+                });
+
+                socket.on('session_expired', (data) => {
+                    console.log(`[${tabId}] Session expired`);
+                    term.write('\r\n\x1b[31mSession expired. Close this tab.\x1b[0m\r\n');
+                });
+
+                socket.on('auth_required', () => {
+                    document.getElementById('authOverlay').classList.remove('hidden');
+                });
+
+                socket.on('disconnect', () => {
+                    console.log(`[${tabId}] Socket disconnected`);
+                    term.write('\r\n\x1b[31mDisconnected\x1b[0m\r\n');
+                });
+            },
+
+            addTabElement(tabId, label) {
+                const tabBar = document.getElementById('tabBar');
+                const btn = tabBar.querySelector('.new-tab-btn');
+                
+                const el = document.createElement('div');
+                el.className = 'tab';
+                el.dataset.tabId = tabId;
+                el.innerHTML = `
+                    <span class="tab-label">${label}</span>
+                    <span class="tab-close">×</span>
+                `;
+                
+                el.onclick = (e) => {
+                    if (!e.target.classList.contains('tab-close')) {
+                        this.activateTab(tabId);
+                    }
+                };
+                
+                el.querySelector('.tab-close').onclick = (e) => {
+                    e.stopPropagation();
+                    this.closeTab(tabId);
+                };
+                
+                tabBar.insertBefore(el, btn);
+            },
+
+            activateTab(tabId) {
+                if (!this.tabs.has(tabId)) return;
+
+                // Hide all wrappers
+                this.tabs.forEach((tab) => {
+                    tab.wrapper.classList.remove('active');
+                });
+
+                // Show active wrapper
+                const tab = this.tabs.get(tabId);
+                tab.wrapper.classList.add('active');
+
+                // Update tab UI
+                document.querySelectorAll('.tab').forEach(el => {
+                    el.classList.toggle('active', el.dataset.tabId === tabId);
+                });
+
+                // Focus and resize
+                tab.term.focus();
+                tab.fitAddon.fit();
+
+                if (tab.sessionId) {
+                    tab.socket.emit('resize', {
+                        cols: tab.term.cols,
+                        rows: tab.term.rows
+                    });
+                }
+
+                this.activeTabId = tabId;
+            },
+
+            closeTab(tabId) {
+                if (this.tabs.size <= 1) {
+                    alert('Cannot close the last tab');
+                    return;
+                }
+
+                const tab = this.tabs.get(tabId);
+                if (!tab) return;
+
+                // Disconnect socket
+                if (tab.socket) {
+                    tab.socket.disconnect();
+                }
+
+                // Dispose terminal
+                tab.term.dispose();
+                tab.wrapper.remove();
+
+                // Remove tab element
+                document.querySelector(`.tab[data-tab-id="${tabId}"]`)?.remove();
+
+                // Remove from map
+                this.tabs.delete(tabId);
+
+                // Activate another tab
+                if (this.activeTabId === tabId) {
+                    const nextTabId = this.tabs.keys().next().value;
+                    if (nextTabId) {
+                        this.activateTab(nextTabId);
+                    }
+                }
+
+                this.updateStatus();
+            },
+
+            updateStatus() {
+                const text = document.getElementById('statusText');
+                text.textContent = `${this.tabs.size} tab${this.tabs.size !== 1 ? 's' : ''}`;
+            },
+
+            resizeActive() {
+                if (this.activeTabId) {
+                    const tab = this.tabs.get(this.activeTabId);
+                    if (tab) {
+                        tab.fitAddon.fit();
+                    }
+                }
+            }
+        };
+
+        // Initialize first tab on load
+        document.addEventListener('DOMContentLoaded', () => {
+            TabManager.createTab();
+        });
+
+        // Global functions
+        function createNewTab() {
+            TabManager.createTab();
+        }
+
+        function clearCache() {
+            if (confirm('Clear browser cache? This will refresh the page.')) {
+                fetch('/clear-cache')
+                    .then(r => r.json())
+                    .then(data => {
+                        console.log('Cache cleared:', data);
+                        location.reload();
+                    })
+                    .catch(err => {
+                        console.error('Failed to clear cache:', err);
+                        alert('Failed to clear cache. Try hard refresh (Ctrl+Shift+R)');
+                    });
+            }
+        }
+
+        window.addEventListener('resize', () => {
+            TabManager.resizeActive();
+        });
+    </script>
+</body>
+</html>
